@@ -1,0 +1,18 @@
+node_modules/
+dist/
+.env
+*.log
+npm-debug.log*
+
+# runtime data written by the demo — keep the repo clean, README shows a real sample instead
+leads.csv
+leads.jsonl
+
+# editor / OS noise
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# vitest coverage output
+coverage/
