@@ -1,0 +1,169 @@
+{
+  "name": "Lead Intake \u2192 Slack/Discord + Google Sheet",
+  "nodes": [
+    {
+      "id": "a1e6c2a0-1f3d-4b7a-9c2e-6d1a2f3b4c5d",
+      "name": "Lead Intake Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "position": [-220, 300],
+      "webhookId": "7f3c9e2a-5b6d-4e1f-9a0c-3d2b1a4f5e6c",
+      "parameters": {
+        "path": "lead-intake",
+        "options": {},
+        "httpMethod": "POST",
+        "responseMode": "responseNode"
+      },
+      "notesInFlow": false,
+      "typeVersion": 1
+    },
+    {
+      "id": "b2f7d3b1-2a4e-4c8b-8d3f-7e2b3a4c5d6e",
+      "name": "Validate & Enrich Lead",
+      "type": "n8n-nodes-base.function",
+      "position": [20, 300],
+      "notes": "Mirrors src/validation.ts + src/enrichment.ts from the Node service: checks required fields, derives the email/company domain, and flags free-mail addresses \u2014 all without calling any external API.",
+      "parameters": {
+        "functionCode": "// Same rules as src/validation.ts + src/enrichment.ts in the companion Node service.\nconst body = items[0].json.body || {};\n\nconst FREEMAIL_DOMAINS = new Set([\n  'gmail.com', 'googlemail.com', 'yahoo.com', 'yahoo.co.uk', 'hotmail.com',\n  'outlook.com', 'live.com', 'aol.com', 'icloud.com', 'me.com',\n  'protonmail.com', 'proton.me', 'gmx.com', 'mail.com'\n]);\n\nconst errors = [];\nconst name = (body.name || '').toString().trim();\nconst email = (body.email || '').toString().trim();\nconst company = (body.company || '').toString().trim();\nconst message = (body.message || '').toString().trim();\nconst source = (body.source || '').toString().trim();\n\nif (!name) errors.push({ field: 'name', message: 'name is required' });\n\nconst emailPattern = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/;\nif (!email) {\n  errors.push({ field: 'email', message: 'email is required' });\n} else if (!emailPattern.test(email)) {\n  errors.push({ field: 'email', message: 'email must be a valid email address' });\n}\n\nif (errors.length > 0) {\n  return [{ json: { isValid: false, errors } }];\n}\n\nconst emailDomain = email.split('@')[1].toLowerCase();\n\nfunction normalizeDomain(value) {\n  return value.trim().toLowerCase().replace(/^https?:\\/\\//, '').replace(/^www\\./, '').split('/')[0];\n}\nfunction looksLikeDomain(value) {\n  return /^[a-z0-9-]+(\\.[a-z0-9-]+)+$/i.test(value);\n}\n\nconst normalizedCompany = company ? normalizeDomain(company) : '';\nconst companyDomain = looksLikeDomain(normalizedCompany) ? normalizedCompany : emailDomain;\nconst isFreemailDomain = FREEMAIL_DOMAINS.has(emailDomain);\nconst receivedAt = new Date().toISOString();\n\nconst lines = [\n  `New lead: ${name} <${email}>`,\n  `Company: ${company || '(not provided)'} (${companyDomain})`,\n  `Source: ${source || '(not provided)'}`,\n];\nif (isFreemailDomain) lines.push('Note: personal email domain, not a company address');\nif (message) lines.push(`Message: ${message}`);\nlines.push(`Received: ${receivedAt}`);\nconst notificationMessage = lines.join('\\n');\n\nreturn [{\n  json: {\n    isValid: true,\n    name, email, company, message, source,\n    emailDomain, companyDomain, isFreemailDomain, receivedAt,\n    notificationMessage\n  }\n}];\n"
+      },
+      "typeVersion": 1
+    },
+    {
+      "id": "c3a8e4c2-3b5f-4d9c-9e4a-8f3c4b5d6e7f",
+      "name": "Is Valid?",
+      "type": "n8n-nodes-base.if",
+      "position": [260, 300],
+      "parameters": {
+        "conditions": {
+          "boolean": [
+            {
+              "value1": "={{ $json[\"isValid\"] }}",
+              "value2": true
+            }
+          ]
+        }
+      },
+      "typeVersion": 1
+    },
+    {
+      "id": "d4b9f5d3-4c6a-4eaf-af5b-9a4d5c6e7f80",
+      "name": "Notify Discord",
+      "type": "n8n-nodes-base.httpRequest",
+      "position": [520, 160],
+      "notes": "Same payload shape as src/notify.ts formatLeadMessage() + { content }. Swap the URL / body shape to Slack's { text } to notify Slack instead \u2014 see README.",
+      "parameters": {
+        "url": "={{ $env.DISCORD_WEBHOOK_URL }}",
+        "method": "POST",
+        "options": {},
+        "sendBody": true,
+        "jsonBody": "={{ JSON.stringify({ content: $json.notificationMessage }) }}",
+        "specifyBody": "json"
+      },
+      "typeVersion": 4.2
+    },
+    {
+      "id": "e5cae6e4-5d7b-4fbc-b06c-ab5e6d7f8091",
+      "name": "Append Lead to Sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "position": [780, 160],
+      "notes": "Equivalent of storage.ts appending to leads.jsonl \u2014 here the persistence layer is a Google Sheet a client can open directly. Point this at the client's own spreadsheet via the sheetId parameter.",
+      "parameters": {
+        "range": "Leads!A:I",
+        "options": {
+          "valueInputMode": "USER_ENTERED"
+        },
+        "sheetId": "REPLACE_WITH_CLIENT_GOOGLE_SHEET_ID",
+        "operation": "append",
+        "authentication": "oAuth2"
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "1",
+          "name": "Client Google Sheets account"
+        }
+      },
+      "typeVersion": 1
+    },
+    {
+      "id": "f6dbf7f5-6e8c-40cd-c17d-bc6f7e809102",
+      "name": "Respond Success",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "position": [1040, 160],
+      "parameters": {
+        "options": {},
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, lead: $json }) }}"
+      },
+      "typeVersion": 1
+    },
+    {
+      "id": "07ecf8f6-7f9d-41de-d28e-cd708f901213",
+      "name": "Respond Validation Error",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "position": [520, 440],
+      "parameters": {
+        "options": {
+          "responseCode": 400
+        },
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: false, errors: $json.errors }) }}"
+      },
+      "typeVersion": 1
+    }
+  ],
+  "connections": {
+    "Lead Intake Webhook": {
+      "main": [
+        [
+          { "node": "Validate & Enrich Lead", "type": "main", "index": 0 }
+        ]
+      ]
+    },
+    "Validate & Enrich Lead": {
+      "main": [
+        [
+          { "node": "Is Valid?", "type": "main", "index": 0 }
+        ]
+      ]
+    },
+    "Is Valid?": {
+      "main": [
+        [
+          { "node": "Notify Discord", "type": "main", "index": 0 }
+        ],
+        [
+          { "node": "Respond Validation Error", "type": "main", "index": 0 }
+        ]
+      ]
+    },
+    "Notify Discord": {
+      "main": [
+        [
+          { "node": "Append Lead to Sheet", "type": "main", "index": 0 }
+        ]
+      ]
+    },
+    "Append Lead to Sheet": {
+      "main": [
+        [
+          { "node": "Respond Success", "type": "main", "index": 0 }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "versionId": "9a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9",
+  "meta": {
+    "instanceId": "portfolio-demo-instance-0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "id": "LeadIntakeAutomation001",
+  "tags": [
+    {
+      "id": "1",
+      "name": "portfolio-demo"
+    }
+  ]
+}
