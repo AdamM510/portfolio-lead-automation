@@ -4,6 +4,7 @@
   "description": "A webhook service that receives web form leads, validates and enriches them, notifies Slack/Discord, and logs them to a CSV file. Ships alongside an equivalent n8n workflow export.",
   "private": true,
   "license": "MIT",
+  "author": "Adam Mann",
   "type": "module",
   "main": "dist/server.js",
   "scripts": {
